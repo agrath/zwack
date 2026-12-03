@@ -8,6 +8,7 @@ Simulate/Implement a Bluetooth Low Energy sensor that can send:
   * Cycling Power and Cadence (FTMS Bluetooth profile - partial support)
   * Running Speed (FTMS Bluetooth profile - partial support)
   * Rowing Data (FTMS Bluetooth profile - partial support)
+  * A Wahoo KICKR RUN treadmill (FTMS plus Wahoo's run service, with paddle-confirmed speed changes)
   * Heart rate (HR Bluetooth profile - and static battery)
 
 Zwack has many possible uses, here are some examples:
@@ -54,6 +55,8 @@ You can see a lot of debug information if you run the simulator or your app with
   * ftms - Fitness Machine Messages
   * ble  - Bluetooth low energy messages
   * hr - HR messages
+  * kickr - KICKR RUN frames both ways (commands, replies, FTMS control point) and protocol errors
+  * kickr:telemetry - KICKR RUN telemetry (2 Hz) and treadmill data (1 Hz)
 
 Example:
 
@@ -77,6 +80,7 @@ Start the simulator using a preset:
     npm run bike
     npm run treadmill
     npm run rower
+    npm run kickrrun
 
 Or with individual services:
 
@@ -123,6 +127,7 @@ Press `x` or `q` to exit Zwack.
   | Bike | `npm run bike` | ftms-bike, ftms-control, csp, power, cadence, speed, heartrate |
   | Treadmill | `npm run treadmill` | ftms-treadmill, ftms-control, rsc, metric, heartrate |
   | Rower | `npm run rower` | ftms-row, ftms-control, heartrate |
+  | KICKR RUN | `npm run kickrrun` | kickr-run (see [Wahoo KICKR RUN](#wahoo-kickr-run)) |
   | Limit | `--preset bike,limit` | inclination-range (adds to another preset) |
 
   Presets can be combined with a comma (or by repeating `--preset`):
@@ -162,6 +167,7 @@ Press `x` or `q` to exit Zwack.
   | heartrate | Heart Rate service with BPM data (and battery at 75%) |
   | metric | Use metric units for running speed (km/h instead of mph) |
   | inclination-range | Publish the FTMS Supported Inclination Range (0x2AD5) on a bike or rower too (a treadmill always does) |
+  | kickr-run | A Wahoo KICKR RUN treadmill: its own FTMS service and Wahoo's run service (can't be combined with the other `ftms-*` services) |
 
   ## Cycling Speed and Cadence
 
@@ -198,6 +204,83 @@ Press `x` or `q` to exit Zwack.
   ```
 
   The published range is shown in the log at startup.
+
+  ## Wahoo KICKR RUN
+
+  `kickr-run` (the `kickrrun` preset) simulates a Wahoo KICKR RUN, so an app's KICKR RUN support can be tested
+  over real Bluetooth. Speed is controlled over Wahoo's own run service, and every speed change the app sends
+  waits for the runner to push the paddle on the treadmill; incline and the treadmill data go over standard
+  FTMS. The protocol is from qdomyos-zwift's `wahookickruntreadmill` driver (reverse-engineered from HCI traces
+  of the Wahoo app); the behaviour mirrors vRRR's in-browser simulator of the same treadmill.
+
+  ```
+  npm run kickrrun
+  DEBUG=kickr npm run kickrrun                          # and log every frame
+  npm run simulator -- --preset kickrrun --enabled heartrate
+  ```
+
+  It advertises as `KICKR RUN 5C1A` and publishes:
+
+  * Device Information: manufacturer `Wahoo Fitness`, model `KICKR RUN`
+  * Fitness Machine (0x1826):
+    * Treadmill Data (0x2ACD), 1 Hz: the belt's speed, total distance and inclination
+    * Feature (0x2ACC): inclination target, and speed target only with `--kickr-advertise-ftms-speed`
+    * Supported Speed Range (0x2AD4) 0.8 to 19.3 km/h, Supported Inclination Range (0x2AD5) -3% to 15%
+    * Control Point (0x2AD9): Request Control, Reset, Start/Resume, Set Target Inclination (clamped to -3% to
+      15%, the incline moves at about 1%/s), and Set Target Speed only with `--kickr-ftms-speed` (otherwise
+      "op code not supported")
+    * Machine Status (0x2ADA): subscribable, nothing is sent on it
+  * Wahoo run service (`a026ee0e-0a7d-4ab3-97fa-f1500f9feb8b`):
+    * Command (`a026e03e-…`, write without response + notify), replies notified on it:
+      * single-byte init queries `01 10 12 18 80 86 f0` reply `FE [op] 01`; `86` replies
+        `FE 86 01 [4-byte device ID] 00`
+      * `87 [device ID]`: device ID ack (`FE 87 01`), checked against the ID
+      * `19 00`: unlocks remote speed control (`FE 19 01`)
+      * `02 [uint24 LE µm/s] 00 [flag]`: a speed command. Flag `FF` on the first one of a connection, `0A` after.
+        It becomes the pending speed and the treadmill sends `FD E0 02 00 00`. When the paddle is pushed it sends
+        `FD E0 01 [hi] [lo]` with a random code; the app must reply `E0 [hi] [lo]` within 6 s, and the belt then
+        goes to the pending speed. Unanswered, the change is dropped.
+    * Telemetry (`a026e03d-…`, notify), 2 Hz: `FF 01 [target µm/s LE24] 00 [belt µm/s LE24] 00`
+    * Debug (`a026e002-…`, write without response + notify): an app shouldn't write here
+
+  The belt accelerates towards its target at about 1.5 km/h a second. A new connection starts the Wahoo
+  session again (unlock, first-speed flag, device ID ack, pending change); the belt keeps running.
+
+  Protocol mistakes the app makes are logged in red and counted on the values panel: a speed command before the
+  unlock (ignored), a wrong speed flag, a wrong or missing challenge reply, a challenge not answered within 6 s,
+  a wrong device ID ack, FTMS Start/Resume while the belt is stopped, a write to the debug characteristic, an
+  unknown command. `v` lists them all.
+
+  ### Runner controls
+
+  The app never starts the belt: the runner does, on the treadmill.
+
+  | Key | Action |
+  |-----|--------|
+  | `b` | Start the belt at 5 km/h |
+  | `0` | Stop the belt |
+  | `s`/`S` | Console speed down/up 0.5 km/h: the treadmill's own buttons, no paddle, and any pending change is dropped |
+  | `e`/`E` | Console incline down/up 0.5% |
+  | `p` | Push the paddle (confirms the pending speed change) |
+  | `a` | Auto-paddle on/off: on by default, pushing the paddle 2 s after each speed command |
+  | `d` | Drop the connection (the app's auto-reconnect should connect again) |
+  | `v` | Show the full state and every protocol error in the log |
+  | `h`/`H`, `n`/`N`, `z` | Heart rate, its randomness and noise, with `heartrate` enabled |
+
+  The values panel shows the belt and target speed, the pending change, the incline, the distance, the session
+  (connected, unlocked, device ID acked, FTMS control, speed commands, auto-paddle) and the protocol errors.
+
+  ### Options
+
+  | Option | Effect |
+  |--------|--------|
+  | `--kickr-auto-paddle=<ms>` | Auto-paddle delay (default 2000); `0` starts with auto-paddle off, waiting for `p` |
+  | `--kickr-ftms-speed` | Accept FTMS Set Target Speed (sets the belt's target straight away, no paddle) |
+  | `--kickr-advertise-ftms-speed` | Claim FTMS speed target support in the Feature characteristic |
+
+  ```
+  npm run simulator -- --preset kickrrun --kickr-auto-paddle=0
+  ```
     
 # Requirements
 
