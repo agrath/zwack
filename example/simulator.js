@@ -8,6 +8,8 @@ const presets = {
   bike: ["ftms-bike", "ftms-control", "csp", "power", "cadence", "speed", "heartrate"],
   treadmill: ["ftms-treadmill", "ftms-control", "rsc", "metric", "heartrate"],
   rower: ["ftms-row", "ftms-control", "heartrate"],
+  // A Wahoo KICKR RUN: FTMS treadmill + Wahoo's run service (paddle-confirmed speed) + device information
+  kickrrun: ["kickr-run"],
   // Adds to another preset: publish the FTMS Supported Inclination Range on a bike or rower too
   // (a treadmill always does), e.g. --preset bike,limit
   limit: ["inclination-range"],
@@ -65,6 +67,25 @@ function inclineOption(name) {
   return value;
 }
 
+// KICKR RUN options: --kickr-ftms-speed (accept FTMS Set Target Speed), --kickr-advertise-ftms-speed (claim it
+// in the FTMS features), --kickr-auto-paddle=<ms> (push the paddle this long after each speed command; 0 waits
+// for the p key)
+function kickrRunOptions() {
+  const options = {
+    ftmsSpeed: !!args["kickr-ftms-speed"],
+    advertiseFtmsSpeed: !!args["kickr-advertise-ftms-speed"],
+  };
+  if (args["kickr-auto-paddle"] !== undefined) {
+    const ms = Number(args["kickr-auto-paddle"]);
+    if (!Number.isFinite(ms) || ms < 0) {
+      console.error("--kickr-auto-paddle must be a number of milliseconds (0 waits for the p key), e.g. --kickr-auto-paddle=2000");
+      process.exit(1);
+    }
+    options.autoPaddleMs = ms > 0 ? ms : null;
+  }
+  return options;
+}
+
 const enabledServices = resolveEnabled();
 
 if (enabledServices.length === 0) {
@@ -74,17 +95,32 @@ if (enabledServices.length === 0) {
     "  npm run simulator -- --enabled ftms-bike ftms-control heartrate\n" +
     "  npm run simulator -- --preset bike\n" +
     "  npm run simulator -- --preset bike,limit  (a bike that publishes its grade range)\n" +
+    "  npm run simulator -- --preset kickrrun  (a Wahoo KICKR RUN treadmill)\n" +
     "  npm run simulator -- --variable=ftms-bike --variable=heartrate  (legacy)\n\n" +
     "Presets: " + Object.keys(presets).join(", ") + "\n" +
     "Services: ftms-bike, ftms-treadmill, ftms-row, ftms-control, csp, csc, rsc,\n" +
-    "          power, cadence, speed, heartrate, metric, inclination-range\n" +
-    "Options:  --incline-min=<pct> --incline-max=<pct>  (the Supported Inclination Range)"
+    "          power, cadence, speed, heartrate, metric, inclination-range, kickr-run\n" +
+    "Options:  --incline-min=<pct> --incline-max=<pct>  (the Supported Inclination Range)\n" +
+    "          --kickr-ftms-speed --kickr-advertise-ftms-speed --kickr-auto-paddle=<ms>  (KICKR RUN)"
   );
   process.exit(1);
 }
 
+// The KICKR RUN publishes its own Fitness Machine service, so it can't be combined with another FTMS machine
+if (enabledServices.includes("kickr-run")) {
+  const ftms = enabledServices.filter((s) => ["ftms-bike", "ftms-treadmill", "ftms-row", "ftms-control"].includes(s));
+  if (ftms.length > 0) {
+    console.error(`kickr-run publishes its own FTMS service: remove ${ftms.join(", ")}`);
+    process.exit(1);
+  }
+}
+
 // Initialise shared config for lib modules (must be before requiring ZwackBLE)
-config.init(enabledServices, { inclineMin: inclineOption("incline-min"), inclineMax: inclineOption("incline-max") });
+config.init(enabledServices, {
+  inclineMin: inclineOption("incline-min"),
+  inclineMax: inclineOption("incline-max"),
+  kickrRun: kickrRunOptions(),
+});
 
 // Require ZwackBLE after config is initialised so lib modules see the enabled services
 var ZwackBLE = require("../lib/zwack-ble-sensor");
@@ -100,6 +136,7 @@ let containsSPD = enabledServices.includes("speed");
 let containsPWR = enabledServices.includes("power");
 let containsCAD = enabledServices.includes("cadence");
 let containsHR = enabledServices.includes("heartrate");
+let containsKickrRun = enabledServices.includes("kickr-run");
 let metric = enabledServices.includes("metric");
 
 // default parameters
@@ -138,6 +175,13 @@ let watts = power;
 let hrNoise = 0;
 // The grade an app last set through Indoor Bike Simulation Parameters (null until one does)
 let simulationGrade = null;
+
+// KICKR RUN runner controls: the belt's start speed, the console's speed and incline steps, and the
+// auto-paddle delay the a key turns back on
+let kickrStartKmh = 5;
+let kickrSpeedIncr = 0.5;
+let kickrInclineIncr = 0.5;
+let kickrAutoPaddleMs = config.kickrRun.autoPaddleMs || 2000;
 
 let prevCadTime = 0;
 let prevCadInt = 0;
@@ -243,7 +287,7 @@ function renderServices() {
   servicesBox.setContent(
     [
       svc("FTMS Bike", containsFTMSBike),
-      svc("FTMS Treadmill", containsFTMSTreadmill),
+      containsKickrRun ? svc("KICKR RUN (FTMS + Wahoo)", true) : svc("FTMS Treadmill", containsFTMSTreadmill),
       svc("FTMS Rower", containsFTMSRow),
       svc("FTMS Control", containsFTMSControl),
       svc("CSP (Cycling Power)", containsCSP),
@@ -257,6 +301,10 @@ function renderServices() {
 }
 
 function renderShortcuts() {
+  if (containsKickrRun) {
+    renderKickrRunShortcuts();
+    return;
+  }
   const runMode = containsRSC || containsFTMSTreadmill;
   const cadenceLabel = runMode
     ? "Run cadence ±" + runningIncr
@@ -281,8 +329,58 @@ function renderShortcuts() {
   );
 }
 
+// KICKR RUN: the runner's controls on the treadmill (the app never starts the belt; speed changes it sends
+// wait for the paddle)
+function renderKickrRunShortcuts() {
+  shortcutsBox.setContent(
+    [
+      "  {bold}b{/bold}    Start the belt at " + kickrStartKmh + " km/h" +
+        "      {bold}0{/bold}  Stop the belt",
+      "  {bold}s/S{/bold}  Console speed ±" + kickrSpeedIncr + " km/h (no paddle, drops a pending change)",
+      "  {bold}e/E{/bold}  Console incline ±" + kickrInclineIncr + "%",
+      "  {bold}p{/bold}    Push the paddle      {bold}a{/bold}  Auto-paddle on/off (" + kickrAutoPaddleMs / 1000 + " s)",
+      "  {bold}d{/bold}    Drop the connection  {bold}v{/bold}  Show the full state and protocol errors",
+      "",
+      containsHR
+        ? "  {bold}h/H{/bold}  Heart rate ±" + incr + "   {bold}n/N{/bold}  HR randomness   {bold}z{/bold}  Noise on/off"
+        : "",
+      "",
+      "  {bold}x/q{/bold}  Exit",
+    ].join("\n")
+  );
+}
+
+function renderKickrRunValues(lines) {
+  const s = zwackBLE.kickrRun.state();
+  const yn = (value) => (value ? "{green-fg}yes{/green-fg}" : "no");
+  let pending = "none";
+  if (s.pendingKmh !== null) {
+    pending = `{yellow-fg}${s.pendingKmh}{/yellow-fg} km/h (${s.challengeOutstanding ? "paddle pushed, awaiting the reply" : "waiting for the paddle"})`;
+  }
+  lines.push(
+    `  {bold}KICKR RUN:{/bold} Belt: {yellow-fg}${s.beltKmh.toFixed(1)}{/yellow-fg} km/h` +
+      `   Target: {yellow-fg}${s.targetKmh}{/yellow-fg} km/h   Pending: ${pending}` +
+      `   Incline: {yellow-fg}${s.incline.toFixed(1)}{/yellow-fg}% → ${s.targetIncline}%   Distance: ${s.distanceM} m`
+  );
+  lines.push(
+    `  {bold}Session:{/bold}   Connected: ${yn(s.connected)}   Unlocked: ${yn(s.unlocked)}` +
+      `   Device ID acked: ${yn(s.deviceIdAcked)}   FTMS control: ${yn(s.ftmsControl)}` +
+      `   Speed commands: ${s.speedCommands}` +
+      `   Auto-paddle: ${s.autoPaddleMs != null ? s.autoPaddleMs / 1000 + " s" : "off"}`
+  );
+  lines.push(
+    s.errors.length === 0
+      ? "  {bold}Protocol errors:{/bold} {green-fg}none{/green-fg}"
+      : `  {bold}Protocol errors:{/bold} {red-fg}${s.errors.length}{/red-fg}   last: {red-fg}${blessed.escape(s.errors[s.errors.length - 1])}{/red-fg}`
+  );
+}
+
 function renderValues() {
   const lines = [];
+
+  if (containsKickrRun) {
+    renderKickrRunValues(lines);
+  }
 
   if (containsFTMSBike || containsCSP || containsCSC) {
     lines.push(
@@ -342,6 +440,16 @@ function refreshScreen() {
 screen.on("keypress", (ch, key) => {
   if (key.name === "x" || key.name === "q" || (key.ctrl && key.name === "c")) {
     return; // handled by screen.key above
+  }
+
+  // KICKR RUN: the runner's controls, and heart rate / noise; the other machines' keys don't apply
+  if (containsKickrRun) {
+    const kickrKey = key.name || ch;
+    if (!["h", "n", "z", "i"].includes(kickrKey)) {
+      handleKickrRunKey(kickrKey, key.shift);
+      refreshScreen();
+      return;
+    }
   }
 
   let factor, runFactor, runInclineFactor, rowFactor;
@@ -467,6 +575,59 @@ screen.on("keypress", (ch, key) => {
   refreshScreen();
 });
 
+function handleKickrRunKey(keyName, shift) {
+  const treadmill = zwackBLE.kickrRun;
+  const range = treadmill.constructor.SPEED_RANGE;
+  switch (keyName) {
+    case "b":
+      treadmill.start(kickrStartKmh);
+      break;
+    case "0":
+      treadmill.stop();
+      break;
+    case "s": {
+      // The treadmill's own speed buttons: from the target, within its range (stopped below the minimum)
+      const s = treadmill.state();
+      let kmh = Math.round((s.targetKmh + (shift ? kickrSpeedIncr : -kickrSpeedIncr)) * 10) / 10;
+      kmh = kmh < range.min ? (shift ? range.min : 0) : Math.min(range.max, kmh);
+      treadmill.consoleSpeed(kmh);
+      break;
+    }
+    case "e": {
+      const s = treadmill.state();
+      treadmill.consoleIncline(s.targetIncline + (shift ? kickrInclineIncr : -kickrInclineIncr));
+      break;
+    }
+    case "p":
+      log(`{cyan-fg}KICKR RUN:{/cyan-fg} ${treadmill.pushPaddle()}`);
+      break;
+    case "a":
+      if (treadmill.config.autoPaddleMs != null) {
+        treadmill.autoPaddle(null);
+        log("{cyan-fg}KICKR RUN:{/cyan-fg} Auto-paddle off: push the paddle with p");
+      } else {
+        treadmill.autoPaddle(kickrAutoPaddleMs);
+        log(`{cyan-fg}KICKR RUN:{/cyan-fg} Auto-paddle on: ${kickrAutoPaddleMs / 1000} s after each speed command`);
+      }
+      break;
+    case "d":
+      log("{cyan-fg}KICKR RUN:{/cyan-fg} Dropping the connection");
+      zwackBLE.disconnect();
+      break;
+    case "v": {
+      const s = treadmill.state();
+      const { errors, ...rest } = s;
+      const fields = Object.entries(rest).map(([name, value]) => `${name}=${value}`);
+      log(`{cyan-fg}KICKR RUN state:{/cyan-fg} ${fields.join("  ")}`);
+      if (errors.length === 0) {
+        log("{cyan-fg}KICKR RUN:{/cyan-fg} no protocol errors");
+      }
+      errors.forEach((e, i) => log(`{red-fg}Protocol error ${i + 1}: ${blessed.escape(e)}{/red-fg}`));
+      break;
+    }
+  }
+}
+
 // ─── BLE Sensor ────────────────────────────────────────────────────────────
 
 const zwackBLE = new ZwackBLE({
@@ -474,6 +635,31 @@ const zwackBLE = new ZwackBLE({
   modelNumber: "ZW-38BC",
   serialNumber: "06-C8673287492DE",
 });
+
+// ─── KICKR RUN ─────────────────────────────────────────────────────────────
+
+if (containsKickrRun) {
+  // "KICKR RUN 5C1A": the name vRRR matches
+  sensorName = zwackBLE.name;
+
+  zwackBLE.kickrRun.on("event", (message) => {
+    log(`{cyan-fg}KICKR RUN:{/cyan-fg} ${message}`);
+    refreshScreen();
+  });
+  zwackBLE.kickrRun.on("protocol-error", (message) => {
+    log(`{red-fg}KICKR RUN protocol error: ${blessed.escape(message)}{/red-fg}`);
+    refreshScreen();
+  });
+  // The Wahoo session (unlock, first speed flag, device ID ack) starts again on each connection
+  zwackBLE.on("accept", (clientAddress) => {
+    log(`{green-fg}Connected:{/green-fg} ${clientAddress}`);
+    refreshScreen();
+  });
+  zwackBLE.on("disconnect", (clientAddress) => {
+    log(`{yellow-fg}Disconnected:{/yellow-fg} ${clientAddress}`);
+    refreshScreen();
+  });
+}
 
 // ─── FTMS Control Target Handling ──────────────────────────────────────────
 
@@ -821,6 +1007,16 @@ if (containsHR) {
 }
 if (containsFTMSControl) {
   log("FTMS Control Point {green-fg}enabled{/green-fg}");
+}
+if (containsKickrRun) {
+  const kickr = zwackBLE.kickrRun.config;
+  log(
+    "Starting KICKR RUN — FTMS treadmill data + incline control, Wahoo run service speed control" +
+      ` (FTMS speed: ${kickr.ftmsSpeed ? "accepted" : "not supported"}` +
+      `${kickr.advertiseFtmsSpeed ? ", advertised" : ""}` +
+      `, auto-paddle: ${kickr.autoPaddleMs != null ? kickr.autoPaddleMs / 1000 + " s" : "off"})`
+  );
+  log("Speed range {bold}0.8 to 19.3 km/h{/bold}, incline {bold}-3% to 15%{/bold}. Frames: run with DEBUG=kickr");
 }
 if (containsFTMSTreadmill || enabledServices.includes("inclination-range")) {
   const range = config.inclineRange();
