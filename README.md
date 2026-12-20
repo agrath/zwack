@@ -172,6 +172,7 @@ Press `x` or `q` to exit Zwack.
   | metric | Use metric units for running speed (km/h instead of mph) |
   | inclination-range | Publish the FTMS Supported Inclination Range (0x2AD5) on a bike or rower too (a treadmill always does) |
   | kickr-run | A Wahoo KICKR RUN treadmill: its own FTMS service and Wahoo's run service (can't be combined with the other `ftms-*` services) |
+  | obc | An OpenBikeControl controller: the OpenBikeControl service (buttons, haptics, app information) and a battery; on its own, or added to a trainer (see [OpenBikeControl controller](#openbikecontrol-controller)) |
 
   ## Cycling Speed and Cadence
 
