@@ -351,4 +351,13 @@ Codes for FTMS support is taken from the [FortuisANT project ](https://github.co
 Original zwack developed by @paixaop
 Upstream changes integrated from @sirfergy, @johnnybui and @ciclozone
 
-@agrath added treadmill data to FTMS, running incline, heartrate service plus upstream merge and tidyup, also added supported speed_range, inclination_range and rower support
+@agrath (the maintained fork) added, alongside the upstream merge and tidy-up:
+
+  * FTMS treadmill data with running incline, FTMS rower data, and the heart rate service
+  * FTMS control: Set Target Speed, Inclination and Resistance, target setting features per discipline, and the Supported Speed, Inclination (on a bike too: the `limit` preset, `--incline-min`/`--incline-max`) and Resistance Level ranges; targets update the simulated values
+  * The Cycling Speed and Cadence service (`csc`)
+  * A Wahoo KICKR RUN emulation (`kickr-run`): Wahoo's run service with paddle-confirmed speed changes and protocol error checks
+  * An OpenBikeControl controller (`obc`): buttons, haptics and app information, on its own or on a trainer
+  * The blessed TUI (services, shortcuts, values and a scrolling log), `--preset`/`--enabled` and the npm presets, Gaussian noise with a toggle
+  * Raspberry Pi support: bringing hci0 up at startup, advertising when the adapter is already on, and the move to @stoprocent/bleno
+  * FTMS fixes: the flags bitmask, cadence and metabolic equivalent flag bits, 0.1% inclination and 0.01 km/h speed range resolution
