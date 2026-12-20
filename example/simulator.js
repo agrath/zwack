@@ -441,7 +441,7 @@ const OBC_MENU = [
   ["u", "Shift up", "01", obcPress([0x01])],
   ["d", "Shift down", "02", obcPress([0x02])],
   ["1-9", "Gear set: gear 1-9", "03", null],
-  ["c", "Chainring set: 1 ↔ 2", "04", () => {
+  ["c", "Chainring set: 1 / 2", "04", () => {
     obcChainring = obcChainring === 1 ? 2 : 1;
     return zwackBLE.obc.pressValue(0x04, obcChainring + 1, { label: `chainring ${obcChainring}` });
   }],
@@ -457,12 +457,12 @@ const OBC_MENU = [
   ["h", "Home", "17", obcPress([0x17])],
   ["[ ]", "Steer left / right", "18 19", null],
   ["b", "Brake: full", "1A", obcValue(0x1a, 0x01, { label: "100%" })],
-  ["< >", "Steering angle: ∓20°", "1B", null],
+  ["< >", "Steering angle: 20° L / R", "1B", null],
   ["( )", "Look around: left / right", "1C", null],
   ["e", "Emote", "20", obcPress([0x20])],
   ["t", "Push to talk", "21", obcPress([0x21])],
   ["s", "Screenshot", "24", obcPress([0x24])],
-  ["+ -", "Increase / Decrease difficulty", "30 31", null],
+  ["+ -", "Difficulty up / down", "30 31", null],
   ["k", "Skip interval", "32", obcPress([0x32])],
   ["p", "Pause", "33", obcPress([0x33])],
   ["r", "Resume", "34", obcPress([0x34])],
@@ -482,7 +482,7 @@ const OBC_MENU = [
   ["! @ #", "Power-up 1 / 2 / 3", "50-52", null],
   ["A", "App custom button", "80", obcPress([0x80])],
   ["B", "Manufacturer custom button", "A0", obcPress([0xa0])],
-  ["F", "Shift up + difficulty + select", "01 30 14", obcPress([0x01, 0x30, 0x14])],
+  ["F", "Shift, difficulty, select", "01 30 14", obcPress([0x01, 0x30, 0x14])],
   ["D", "Drop the connection", "", () => {
     zwackBLE.disconnect();
     return "Dropping the connection";
