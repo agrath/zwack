@@ -9,6 +9,7 @@ Simulate/Implement a Bluetooth Low Energy sensor that can send:
   * Running Speed (FTMS Bluetooth profile - partial support)
   * Rowing Data (FTMS Bluetooth profile - partial support)
   * A Wahoo KICKR RUN treadmill (FTMS plus Wahoo's run service, with paddle-confirmed speed changes)
+  * An OpenBikeControl controller (shift, difficulty, select and other buttons, with haptics), on its own or on a trainer
   * Heart rate (HR Bluetooth profile - and static battery)
 
 Zwack has many possible uses, here are some examples:
@@ -81,6 +82,7 @@ Start the simulator using a preset:
     npm run treadmill
     npm run rower
     npm run kickrrun
+    npm run controller
 
 Or with individual services:
 
@@ -128,6 +130,7 @@ Press `x` or `q` to exit Zwack.
   | Treadmill | `npm run treadmill` | ftms-treadmill, ftms-control, rsc, metric, heartrate |
   | Rower | `npm run rower` | ftms-row, ftms-control, heartrate |
   | KICKR RUN | `npm run kickrrun` | kickr-run (see [Wahoo KICKR RUN](#wahoo-kickr-run)) |
+  | Controller | `npm run controller` | obc (see [OpenBikeControl controller](#openbikecontrol-controller)); adds to another preset: `--preset bike,controller` |
   | Limit | `--preset bike,limit` | inclination-range (adds to another preset) |
 
   Presets can be combined with a comma (or by repeating `--preset`):
@@ -281,6 +284,41 @@ Press `x` or `q` to exit Zwack.
   ```
   npm run simulator -- --preset kickrrun --kickr-auto-paddle=0
   ```
+
+  ## OpenBikeControl controller
+
+  `obc` (the `controller` preset) is an [OpenBikeControl](https://openbikecontrol.org) v1 controller, the open
+  protocol shifters, buttons and remotes use to drive training apps (BikeControl passes Zwift Click and Play and
+  others through it). It publishes the OpenBikeControl service (`d273f680-d548-419d-b9d1-fa0472345229`): Button
+  State (read, notify), Haptic Feedback and App Information (write), with Device Information and a battery. Each
+  key presses its button and releases it 120 ms later, one Button State notification each, as a real button
+  does. What the app writes is shown and logged: its information (app ID, version, the buttons it handles) and
+  each haptic (pattern, length, intensity), with any protocol error.
+
+  On its own it advertises as `Zwack OBC`. Added to a trainer (`--preset bike,controller`) the trainer gets the
+  buttons too, so one Zwack is both the trainer and the controller; the controller's keys aren't trainer keys.
+
+  | Key | Button |
+  |-----|--------|
+  | ↑ / ↓ | Shift up (0x01) / Shift down (0x02) |
+  | ] / [ | Increase (0x30) / Decrease difficulty (0x31) |
+  | Enter / Backspace | Select (0x14) / Back (0x15) |
+  | . / , | Pause (0x33) / Resume (0x34) |
+  | l / m | Lap (0x35) / Change mode (0x38) |
+  | k / j | Skip interval (0x32) / Previous interval (0x36) |
+  | u / g | HUD toggle (0x44) / Map toggle (0x45) |
+  | f | Shift up, Increase difficulty and Select in one press (several buttons in one message) |
+  | y | An app custom button (0x80), which an app that doesn't use it must ignore |
+  | o | Drop the connection (controller on its own) |
+
+  ```
+  npm run controller
+  DEBUG=obc npm run controller                  # and log every Button State message
+  npm run simulator -- --preset bike,controller
+  ```
+
+  The spec's Implementation tester (https://openbikecontrol.org/simulator) connects to a controller and checks
+  every button it reports, so it can check this one too.
     
 # Requirements
 

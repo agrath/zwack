@@ -10,6 +10,9 @@ const presets = {
   rower: ["ftms-row", "ftms-control", "heartrate"],
   // A Wahoo KICKR RUN: FTMS treadmill + Wahoo's run service (paddle-confirmed speed) + device information
   kickrrun: ["kickr-run"],
+  // An OpenBikeControl controller (buttons and haptics, https://openbikecontrol.org). On its own it's a
+  // controller; added to another preset (--preset bike,controller) the trainer gets the buttons too
+  controller: ["obc"],
   // Adds to another preset: publish the FTMS Supported Inclination Range on a bike or rower too
   // (a treadmill always does), e.g. --preset bike,limit
   limit: ["inclination-range"],
@@ -96,6 +99,8 @@ if (enabledServices.length === 0) {
     "  npm run simulator -- --preset bike\n" +
     "  npm run simulator -- --preset bike,limit  (a bike that publishes its grade range)\n" +
     "  npm run simulator -- --preset kickrrun  (a Wahoo KICKR RUN treadmill)\n" +
+    "  npm run simulator -- --preset controller  (an OpenBikeControl controller)\n" +
+    "  npm run simulator -- --preset bike,controller  (a trainer with controller buttons)\n" +
     "  npm run simulator -- --variable=ftms-bike --variable=heartrate  (legacy)\n\n" +
     "Presets: " + Object.keys(presets).join(", ") + "\n" +
     "Services: ftms-bike, ftms-treadmill, ftms-row, ftms-control, csp, csc, rsc,\n" +
@@ -137,6 +142,8 @@ let containsPWR = enabledServices.includes("power");
 let containsCAD = enabledServices.includes("cadence");
 let containsHR = enabledServices.includes("heartrate");
 let containsKickrRun = enabledServices.includes("kickr-run");
+let containsObc = enabledServices.includes("obc");
+let obcOnly = containsObc && enabledServices.every((s) => s === "obc");
 let metric = enabledServices.includes("metric");
 
 // default parameters
@@ -294,15 +301,45 @@ function renderServices() {
       svc("CSC (Speed/Cadence)", containsCSC),
       svc("RSC (Run Speed/Cadence)", containsRSC),
       svc("Heart Rate", containsHR),
-      "",
+      svc("OpenBikeControl", containsObc),
       `  Sensor: {bold}${sensorName}{/bold}`,
     ].join("\n")
   );
 }
 
+// OpenBikeControl: one key per button (none of them the trainer keys, so a trainer with a controller keeps both)
+const OBC_KEYS = {
+  up: [0x01],
+  down: [0x02],
+  "]": [0x30],
+  "[": [0x31],
+  enter: [0x14],
+  return: [0x14],
+  backspace: [0x15],
+  ".": [0x33],
+  ",": [0x34],
+  l: [0x35],
+  m: [0x38],
+  k: [0x32],
+  j: [0x36],
+  u: [0x44],
+  g: [0x45],
+  // One press that sends several buttons (the spec's example: shift up, increase difficulty, select)
+  f: [0x01, 0x30, 0x14],
+  // An app-specific custom button, which an app that doesn't use it must ignore
+  y: [0x80],
+};
+const OBC_SHORTCUTS =
+  "  {bold}↑/↓{/bold} Shift  {bold}]/[{/bold} Difficulty  {bold}⏎{/bold} Select  {bold}⌫{/bold} Back  {bold}./,{/bold} Pause/Resume" +
+  "  {bold}l{/bold} Lap  {bold}m{/bold} Mode  {bold}u{/bold} HUD  {bold}g{/bold} Map";
+
 function renderShortcuts() {
   if (containsKickrRun) {
     renderKickrRunShortcuts();
+    return;
+  }
+  if (obcOnly) {
+    renderObcShortcuts();
     return;
   }
   const runMode = containsRSC || containsFTMSTreadmill;
@@ -321,12 +358,64 @@ function renderShortcuts() {
       "",
       "  {bold}r/R{/bold}  Power randomness   {bold}t/T{/bold}  Cadence randomness  {bold}n/N{/bold}  HR randomness",
       "  {bold}z{/bold}    Noise on/off",
-      "",
+      containsObc ? OBC_SHORTCUTS : "",
       "  {bold}0{/bold}  Stop   {bold}1{/bold}  Easy   {bold}2{/bold}  Tempo   {bold}3{/bold}  Threshold   {bold}a{/bold}  Pause/Resume",
       "",
       "  {bold}x/q{/bold}  Exit",
     ].join("\n")
   );
+}
+
+function renderObcShortcuts() {
+  shortcutsBox.setContent(
+    [
+      "  {bold}↑/↓{/bold}  Shift up/down          {bold}]/[{/bold}  Increase/decrease difficulty",
+      "  {bold}⏎{/bold}    Select                 {bold}⌫{/bold}    Back",
+      "  {bold}.{/bold}    Pause                  {bold},{/bold}    Resume",
+      "  {bold}l{/bold}    Lap                    {bold}m{/bold}    Change mode",
+      "  {bold}k{/bold}    Skip interval          {bold}j{/bold}    Previous interval",
+      "  {bold}u{/bold}    HUD toggle             {bold}g{/bold}    Map toggle",
+      "  {bold}f{/bold}    Shift up + difficulty + select in one press",
+      "  {bold}y{/bold}    An app custom button (0x80)   {bold}o{/bold}  Drop the connection",
+      "",
+      "  {bold}x/q{/bold}  Exit",
+    ].join("\n")
+  );
+}
+
+function renderObcValues(lines) {
+  const s = zwackBLE.obc.state();
+  const yn = (value) => (value ? "{green-fg}yes{/green-fg}" : "no");
+  const app = s.appInfo
+    ? `{yellow-fg}${blessed.escape(s.appInfo.appId)}{/yellow-fg} ${blessed.escape(s.appInfo.appVersion)}, ` +
+      (s.appInfo.buttons.length === 0 ? "all buttons" : `${s.appInfo.buttons.length} buttons`)
+    : "none yet";
+  lines.push(
+    `  {bold}Controller:{/bold} Subscribed: ${yn(s.subscribed)}   App: ${app}   Presses: ${s.presses}` +
+      `   Last: ${s.lastPress ? `{yellow-fg}${s.lastPress}{/yellow-fg}` : "none"}`
+  );
+  const h = s.lastHaptic;
+  lines.push(
+    `  {bold}Haptic:{/bold}     ${h ? `{yellow-fg}${h.pattern}{/yellow-fg}, ${h.durationMs == null ? "default length" : h.durationMs + " ms"}, ${h.intensity === 0 ? "default intensity" : "intensity " + h.intensity} at ${h.at.toTimeString().slice(0, 8)}` : "none yet"}` +
+      (s.errors.length === 0
+        ? "   Protocol errors: {green-fg}none{/green-fg}"
+        : `   Protocol errors: {red-fg}${s.errors.length}{/red-fg}`)
+  );
+}
+
+// A controller key: press its button(s), or drop the connection; false when it isn't one
+function handleObcKey(keyName, ch) {
+  const ids = OBC_KEYS[keyName] || OBC_KEYS[ch];
+  if (ids) {
+    log(`{magenta-fg}Controller:{/magenta-fg} ${zwackBLE.obc.press(ids)}`);
+    return true;
+  }
+  if (obcOnly && (keyName === "o" || ch === "o")) {
+    log("{magenta-fg}Controller:{/magenta-fg} Dropping the connection");
+    zwackBLE.disconnect();
+    return true;
+  }
+  return false;
 }
 
 // KICKR RUN: the runner's controls on the treadmill (the app never starts the belt; speed changes it sends
@@ -380,6 +469,10 @@ function renderValues() {
 
   if (containsKickrRun) {
     renderKickrRunValues(lines);
+  }
+
+  if (containsObc) {
+    renderObcValues(lines);
   }
 
   if (containsFTMSBike || containsCSP || containsCSC) {
@@ -440,6 +533,12 @@ function refreshScreen() {
 screen.on("keypress", (ch, key) => {
   if (key.name === "x" || key.name === "q" || (key.ctrl && key.name === "c")) {
     return; // handled by screen.key above
+  }
+
+  // OpenBikeControl: its keys come first (none of them is a trainer key)
+  if (containsObc && handleObcKey(key.name, ch)) {
+    refreshScreen();
+    return;
   }
 
   // KICKR RUN: the runner's controls, and heart rate / noise; the other machines' keys don't apply
@@ -659,6 +758,30 @@ if (containsKickrRun) {
     log(`{yellow-fg}Disconnected:{/yellow-fg} ${clientAddress}`);
     refreshScreen();
   });
+}
+
+// ─── OpenBikeControl ───────────────────────────────────────────────────────
+
+if (containsObc) {
+  sensorName = zwackBLE.name;
+  zwackBLE.obc.on("event", (message) => {
+    log(`{magenta-fg}Controller:{/magenta-fg} ${message}`);
+    refreshScreen();
+  });
+  zwackBLE.obc.on("protocol-error", (message) => {
+    log(`{red-fg}Controller protocol error: ${blessed.escape(message)}{/red-fg}`);
+    refreshScreen();
+  });
+  if (!containsKickrRun) {
+    zwackBLE.on("accept", (clientAddress) => {
+      log(`{green-fg}Connected:{/green-fg} ${clientAddress}`);
+      refreshScreen();
+    });
+    zwackBLE.on("disconnect", (clientAddress) => {
+      log(`{yellow-fg}Disconnected:{/yellow-fg} ${clientAddress}`);
+      refreshScreen();
+    });
+  }
 }
 
 // ─── FTMS Control Target Handling ──────────────────────────────────────────
