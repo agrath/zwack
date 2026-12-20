@@ -281,7 +281,11 @@ screen.append(valuesBox);
 screen.append(logBox);
 
 // Exit keys
-screen.key(["x", "q", "C-c"], () => process.exit(0));
+// x and q don't exit while the controller's button menu is open (its keys mustn't close Zwack); Ctrl-C always does
+screen.key(["x", "q", "C-c"], (ch, key) => {
+  if (obcMenuOpen && !(key && key.ctrl)) return;
+  process.exit(0);
+});
 
 // ─── Rendering functions ───────────────────────────────────────────────────
 
@@ -329,9 +333,11 @@ const OBC_KEYS = {
   // An app-specific custom button, which an app that doesn't use it must ignore
   y: [0x80],
 };
-const OBC_SHORTCUTS =
-  "  {bold}↑/↓{/bold} Shift  {bold}]/[{/bold} Difficulty  {bold}Enter{/bold} Select  {bold}Bksp{/bold} Back  {bold}./,{/bold} Pause/Resume" +
-  "  {bold}l{/bold} Lap  {bold}m{/bold} Mode  {bold}u{/bold} HUD  {bold}g{/bold} Map";
+// With a trainer, two lines: the menu key and the quick keys
+const OBC_SHORTCUTS = [
+  "  {bold}o{/bold}    Controller: every button (a menu)   {bold}↑/↓{/bold} Shift   {bold}]/[{/bold} Difficulty",
+  "  {bold}Enter{/bold} Select  {bold}Bksp{/bold} Back  {bold}./,{/bold} Pause/Resume  {bold}l{/bold} Lap  {bold}m{/bold} Mode  {bold}u{/bold} HUD  {bold}g{/bold} Map",
+];
 
 function renderShortcuts() {
   if (containsKickrRun) {
@@ -355,10 +361,10 @@ function renderShortcuts() {
         "  {bold}e/E{/bold}  Incline ±" + runningInclineIncr,
       "  {bold}w/W{/bold}  Stroke rate ±" + incr +
         "  {bold}i/I{/bold}  Increment ±1",
-      "",
+      containsObc ? OBC_SHORTCUTS[0] : "",
       "  {bold}r/R{/bold}  Power randomness   {bold}t/T{/bold}  Cadence randomness  {bold}n/N{/bold}  HR randomness",
       "  {bold}z{/bold}    Noise on/off",
-      containsObc ? OBC_SHORTCUTS : "",
+      containsObc ? OBC_SHORTCUTS[1] : "",
       "  {bold}0{/bold}  Stop   {bold}1{/bold}  Easy   {bold}2{/bold}  Tempo   {bold}3{/bold}  Threshold   {bold}a{/bold}  Pause/Resume",
       "",
       "  {bold}x/q{/bold}  Exit",
@@ -376,8 +382,8 @@ function renderObcShortcuts() {
       "  {bold}k{/bold}    Skip interval          {bold}j{/bold}    Previous interval",
       "  {bold}u{/bold}    HUD toggle             {bold}g{/bold}    Map toggle",
       "  {bold}f{/bold}    Shift up + difficulty + select in one press",
-      "  {bold}y{/bold}    An app custom button (0x80)   {bold}o{/bold}  Drop the connection",
-      "",
+      "  {bold}y{/bold}    An app custom button (0x80)",
+      "  {bold}o{/bold}    Every button, in a menu (and Drop the connection)",
       "  {bold}x/q{/bold}  Exit",
     ].join("\n")
   );
@@ -403,19 +409,186 @@ function renderObcValues(lines) {
   );
 }
 
-// A controller key: press its button(s), or drop the connection; false when it isn't one
+// A controller key: o opens the button menu, the quick keys press their button(s); false when it isn't one
 function handleObcKey(keyName, ch) {
+  if (keyName === "o" || ch === "o") {
+    openObcMenu();
+    return true;
+  }
   const ids = OBC_KEYS[keyName] || OBC_KEYS[ch];
   if (ids) {
     log(`{magenta-fg}Controller:{/magenta-fg} ${zwackBLE.obc.press(ids)}`);
     return true;
   }
-  if (obcOnly && (keyName === "o" || ch === "o")) {
-    log("{magenta-fg}Controller:{/magenta-fg} Dropping the connection");
-    zwackBLE.disconnect();
-    return true;
-  }
   return false;
+}
+
+// ─── OpenBikeControl button menu ───────────────────────────────────────────
+// Every v1 standard button (the spec's 41, as the Implementation tester's coverage grid lists them), and the
+// custom ranges. o opens it over the screen; it stays open for as many presses as you like; o or Esc closes it.
+// Analog buttons send a value and then rest again: a gear position, a full brake, a 20° steering angle, a full
+// look to one side, cruise control at 200 W. (A terminal can't tell a held key from repeats, so no holds.)
+
+let obcMenuOpen = false;
+let obcChainring = 1;
+let obcCassette = 1;
+const CASSETTE_GEARS = 11;
+
+const obcPress = (ids) => () => zwackBLE.obc.press(ids);
+const obcValue = (id, value, options) => () => zwackBLE.obc.pressValue(id, value, options);
+
+const OBC_MENU = [
+  ["u", "Shift up", "01", obcPress([0x01])],
+  ["d", "Shift down", "02", obcPress([0x02])],
+  ["1-9", "Gear set: gear 1-9", "03", null],
+  ["c", "Chainring set: 1 ↔ 2", "04", () => {
+    obcChainring = obcChainring === 1 ? 2 : 1;
+    return zwackBLE.obc.pressValue(0x04, obcChainring + 1, { label: `chainring ${obcChainring}` });
+  }],
+  ["v", "Cassette set: next cog", "05", () => {
+    obcCassette = (obcCassette % CASSETTE_GEARS) + 1;
+    return zwackBLE.obc.pressValue(0x05, obcCassette + 1, { label: `cog ${obcCassette}` });
+  }],
+  ["↑ ↓", "Up / Down", "10 11", null],
+  ["← →", "Left / Right", "12 13", null],
+  ["Enter", "Select", "14", obcPress([0x14])],
+  ["Bksp", "Back", "15", obcPress([0x15])],
+  ["m", "Menu", "16", obcPress([0x16])],
+  ["h", "Home", "17", obcPress([0x17])],
+  ["[ ]", "Steer left / right", "18 19", null],
+  ["b", "Brake: full", "1A", obcValue(0x1a, 0x01, { label: "100%" })],
+  ["< >", "Steering angle: ∓20°", "1B", null],
+  ["( )", "Look around: left / right", "1C", null],
+  ["e", "Emote", "20", obcPress([0x20])],
+  ["t", "Push to talk", "21", obcPress([0x21])],
+  ["s", "Screenshot", "24", obcPress([0x24])],
+  ["+ -", "Increase / Decrease difficulty", "30 31", null],
+  ["k", "Skip interval", "32", obcPress([0x32])],
+  ["p", "Pause", "33", obcPress([0x33])],
+  ["r", "Resume", "34", obcPress([0x34])],
+  ["l", "Lap", "35", obcPress([0x35])],
+  ["j", "Previous interval", "36", obcPress([0x36])],
+  ["y", "U-turn", "37", obcPress([0x37])],
+  ["a", "Change mode", "38", obcPress([0x38])],
+  ["w", "Take a break", "39", obcPress([0x39])],
+  ["f", "Join another rider", "3A", obcPress([0x3a])],
+  ["R", "Change route", "3B", obcPress([0x3b])],
+  ["z", "Cruise control: toggle", "3C", obcValue(0x3c, 0x01, { label: "toggle" })],
+  ["Z", "Cruise control: 200 W", "3C", obcValue(0x3c, 40, { label: "200 W" })],
+  ["C", "Camera view", "40", obcPress([0x40])],
+  ["H", "HUD toggle", "44", obcPress([0x44])],
+  ["M", "Map toggle", "45", obcPress([0x45])],
+  ["S", "Spectate rider", "46", obcPress([0x46])],
+  ["! @ #", "Power-up 1 / 2 / 3", "50-52", null],
+  ["A", "App custom button", "80", obcPress([0x80])],
+  ["B", "Manufacturer custom button", "A0", obcPress([0xa0])],
+  ["F", "Shift up + difficulty + select", "01 30 14", obcPress([0x01, 0x30, 0x14])],
+  ["D", "Drop the connection", "", () => {
+    zwackBLE.disconnect();
+    return "Dropping the connection";
+  }],
+];
+
+// The keys the menu's combined rows stand for (arrows, pairs and digits)
+const OBC_MENU_EXTRA = {
+  up: obcPress([0x10]),
+  down: obcPress([0x11]),
+  left: obcPress([0x12]),
+  right: obcPress([0x13]),
+  enter: obcPress([0x14]),
+  return: obcPress([0x14]),
+  backspace: obcPress([0x15]),
+  "[": obcPress([0x18]),
+  "]": obcPress([0x19]),
+  "<": obcValue(0x1b, 0x80 - 40, { rest: 0x80, label: "20° left" }),
+  ">": obcValue(0x1b, 0x80 + 40, { rest: 0x80, label: "20° right" }),
+  "(": obcValue(0x1c, 0x02, { label: "full left" }),
+  ")": obcValue(0x1c, 0xfe, { label: "full right" }),
+  "+": obcPress([0x30]),
+  "=": obcPress([0x30]),
+  "-": obcPress([0x31]),
+  "!": obcPress([0x50]),
+  "@": obcPress([0x51]),
+  "#": obcPress([0x52]),
+};
+for (let gear = 1; gear <= 9; gear++) {
+  OBC_MENU_EXTRA[String(gear)] = obcValue(0x03, gear + 1, { label: `gear ${gear}` });
+}
+const OBC_MENU_KEYS = {};
+OBC_MENU.forEach(([key, , , run]) => {
+  if (run) OBC_MENU_KEYS[key] = run;
+});
+
+const OBC_MENU_COLUMNS = 4;
+const obcMenuRows = Math.ceil(OBC_MENU.length / OBC_MENU_COLUMNS);
+
+const obcMenuBox = blessed.box({
+  top: "center",
+  left: "center",
+  width: "96%",
+  height: obcMenuRows + 4,
+  label: " Controller buttons: press a key (o or Esc closes) ",
+  border: { type: "line" },
+  style: {
+    border: { fg: "magenta" },
+    label: { fg: "magenta", bold: true },
+    bg: "black",
+  },
+  tags: true,
+  hidden: true,
+});
+screen.append(obcMenuBox);
+
+function renderObcMenu() {
+  const width = Math.max(30, Math.floor(((screen.width || 160) * 0.96 - 4) / OBC_MENU_COLUMNS));
+  const cell = ([key, name, ids]) => {
+    const text = `${key.padEnd(6)}${name}${ids ? ` (${ids})` : ""}`;
+    const shown = text.length > width - 1 ? text.slice(0, width - 2) + "…" : text;
+    const pad = " ".repeat(Math.max(0, width - shown.length));
+    return `{bold}${blessed.escape(shown.slice(0, 6))}{/bold}${blessed.escape(shown.slice(6))}${pad}`;
+  };
+  const lines = [];
+  for (let row = 0; row < obcMenuRows; row++) {
+    let line = " ";
+    for (let col = 0; col < OBC_MENU_COLUMNS; col++) {
+      const entry = OBC_MENU[col * obcMenuRows + row];
+      if (entry) line += cell(entry);
+    }
+    lines.push(line);
+  }
+  const last = zwackBLE.obc.state().lastPress;
+  lines.push("");
+  lines.push(` Last: ${last ? `{yellow-fg}${blessed.escape(last)}{/yellow-fg}` : "none"}`);
+  obcMenuBox.setContent(lines.join("\n"));
+}
+
+function openObcMenu() {
+  obcMenuOpen = true;
+  renderObcMenu();
+  obcMenuBox.show();
+  obcMenuBox.setFront();
+}
+
+function closeObcMenu() {
+  obcMenuOpen = false;
+  obcMenuBox.hide();
+}
+
+// A key while the menu is open: its button, or close; every other key is swallowed
+function handleObcMenuKey(key, ch) {
+  const name = key.name;
+  if (name === "escape" || (name === "o" && !key.shift)) {
+    closeObcMenu();
+    return;
+  }
+  const run =
+    (["up", "down", "left", "right", "enter", "return", "backspace"].includes(name) && OBC_MENU_EXTRA[name]) ||
+    (ch && (OBC_MENU_KEYS[ch] || OBC_MENU_EXTRA[ch])) ||
+    null;
+  if (run) {
+    log(`{magenta-fg}Controller:{/magenta-fg} ${run()}`);
+    renderObcMenu();
+  }
 }
 
 // KICKR RUN: the runner's controls on the treadmill (the app never starts the belt; speed changes it sends
@@ -531,6 +704,12 @@ function refreshScreen() {
 // ─── Keyboard handling ─────────────────────────────────────────────────────
 
 screen.on("keypress", (ch, key) => {
+  // The controller's button menu takes every key while it's open
+  if (obcMenuOpen) {
+    if (!(key.ctrl && key.name === "c")) handleObcMenuKey(key, ch);
+    refreshScreen();
+    return;
+  }
   if (key.name === "x" || key.name === "q" || (key.ctrl && key.name === "c")) {
     return; // handled by screen.key above
   }

@@ -304,6 +304,7 @@ Press `x` or `q` to exit Zwack.
   |-----|--------|
   | ↑ / ↓ | Shift up (0x01) / Shift down (0x02) |
   | ] / [ | Increase (0x30) / Decrease difficulty (0x31) |
+  | o | Open the button menu: every button (below) |
   | Enter / Backspace | Select (0x14) / Back (0x15) |
   | . / , | Pause (0x33) / Resume (0x34) |
   | l / m | Lap (0x35) / Change mode (0x38) |
@@ -311,7 +312,39 @@ Press `x` or `q` to exit Zwack.
   | u / g | HUD toggle (0x44) / Map toggle (0x45) |
   | f | Shift up, Increase difficulty and Select in one press (several buttons in one message) |
   | y | An app custom button (0x80), which an app that doesn't use it must ignore |
-  | o | Drop the connection (controller on its own) |
+
+  ### The button menu
+
+  `o` opens a menu over the screen with every v1 standard button (all 41 the spec's Implementation tester
+  checks), the custom ranges and a multi-button press. It stays open for as many presses as you like; `o` or
+  Esc closes it, and while it's open `x` and `q` don't exit (Ctrl-C still does). Analog buttons send a value and
+  then rest again. A terminal can't tell a held key from repeats, so every press is a short one.
+
+  | Key | Button |
+  |-----|--------|
+  | u / d | Shift up (0x01) / Shift down (0x02) |
+  | 1-9 | Gear set (0x03): gear 1 to 9 |
+  | c / v | Chainring set (0x04): 1 and 2 in turn / Cassette set (0x05): the next of 11 cogs |
+  | ↑ ↓ ← → | Up, Down, Left, Right (0x10-0x13) |
+  | Enter / Backspace | Select (0x14) / Back (0x15) |
+  | m / h | Menu (0x16) / Home (0x17) |
+  | [ / ] | Steer left (0x18) / Steer right (0x19) |
+  | b | Brake (0x1A): full |
+  | < / > | Steering angle (0x1B): 20° left / right, then straight |
+  | ( / ) | Look around (0x1C): full left / right, then straight |
+  | e / t / s | Emote (0x20) / Push to talk (0x21) / Screenshot (0x24) |
+  | + / - | Increase (0x30) / Decrease difficulty (0x31) |
+  | k / j | Skip interval (0x32) / Previous interval (0x36) |
+  | p / r | Pause (0x33) / Resume (0x34) |
+  | l | Lap (0x35) |
+  | y / a | U-turn (0x37) / Change mode (0x38) |
+  | w / f / R | Take a break (0x39) / Join another rider (0x3A) / Change route (0x3B) |
+  | z / Z | Cruise control (0x3C): toggle / at 200 W |
+  | C / H / M / S | Camera view (0x40) / HUD toggle (0x44) / Map toggle (0x45) / Spectate rider (0x46) |
+  | ! @ # | Power-up 1, 2, 3 (0x50-0x52) |
+  | A / B | An app custom button (0x80) / a manufacturer custom button (0xA0) |
+  | F | Shift up, Increase difficulty and Select in one message |
+  | D | Drop the connection |
 
   ```
   npm run controller
