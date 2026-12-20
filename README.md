@@ -58,6 +58,7 @@ You can see a lot of debug information if you run the simulator or your app with
   * hr - HR messages
   * kickr - KICKR RUN frames both ways (commands, replies, FTMS control point) and protocol errors
   * kickr:telemetry - KICKR RUN telemetry (2 Hz) and treadmill data (1 Hz)
+  * obc - OpenBikeControl controller Button State messages
 
 Example:
 
