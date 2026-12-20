@@ -330,7 +330,7 @@ const OBC_KEYS = {
   y: [0x80],
 };
 const OBC_SHORTCUTS =
-  "  {bold}↑/↓{/bold} Shift  {bold}]/[{/bold} Difficulty  {bold}⏎{/bold} Select  {bold}⌫{/bold} Back  {bold}./,{/bold} Pause/Resume" +
+  "  {bold}↑/↓{/bold} Shift  {bold}]/[{/bold} Difficulty  {bold}Enter{/bold} Select  {bold}Bksp{/bold} Back  {bold}./,{/bold} Pause/Resume" +
   "  {bold}l{/bold} Lap  {bold}m{/bold} Mode  {bold}u{/bold} HUD  {bold}g{/bold} Map";
 
 function renderShortcuts() {
@@ -370,7 +370,7 @@ function renderObcShortcuts() {
   shortcutsBox.setContent(
     [
       "  {bold}↑/↓{/bold}  Shift up/down          {bold}]/[{/bold}  Increase/decrease difficulty",
-      "  {bold}⏎{/bold}    Select                 {bold}⌫{/bold}    Back",
+      "  {bold}Enter{/bold} Select                {bold}Bksp{/bold} Back",
       "  {bold}.{/bold}    Pause                  {bold},{/bold}    Resume",
       "  {bold}l{/bold}    Lap                    {bold}m{/bold}    Change mode",
       "  {bold}k{/bold}    Skip interval          {bold}j{/bold}    Previous interval",
